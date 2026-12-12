@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-fNQiGDLFE7b2qA/sCvnzv1TToq9Ta1CoaN1SF9u6U+g='; script-src 'sha256-r+oiKPMyTSQLL1ZtPF2aovFsdnsQI6wplVDzCgenchA=' 'sha256-PzFxIIorHiz3/3uz0C14R+cKsFqTh85dTD4p9kIbEOg='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Incident First Hour | Private handoff builder</title>
+<style>
+:root{color-scheme:dark;--ink:#f0f5ff;--muted:#b3c2dc;--bg:#0a121f;--panel:#111e2e;--line:#394d6b;--mint:#9df5dc;--warn:#ffe1a3}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.55 system-ui,sans-serif}main{width:min(74rem,100%);margin:auto;padding:clamp(1rem,4vw,3rem)}
+header{border-bottom:1px solid var(--line);padding:0 0 1.5rem;margin-bottom:1.5rem}h1,h2,p{margin:.1rem 0 .65rem}h1{font-size:clamp(2rem,7vw,4.1rem);letter-spacing:-.055em;line-height:1.05}h2{font-size:1.35rem}
+.eyebrow{color:var(--mint);font-size:.85rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.sub{color:var(--muted);max-width:64ch}.layout{display:grid;gap:1rem;grid-template-columns:1.05fr .95fr;align-items:start}
+.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:1rem;padding:1.1rem}fieldset{min-width:0;margin:1rem 0;padding:.7rem;border:1px solid var(--line);border-radius:.6rem}
+legend{padding:0 .35rem;font-weight:700}label{display:block;margin:.7rem 0 .2rem;font-weight:650}.check{display:flex;align-items:flex-start;gap:.6rem;margin:.55rem 0;font-weight:500}.check input{margin-top:.35rem}
+textarea,input[type=text]{width:100%;background:#0b1626;border:1px solid #5b718f;border-radius:.45rem;color:var(--ink);font:inherit;padding:.55rem}textarea{min-height:4.3rem;resize:vertical}
+#preview{font: .88rem/1.5 ui-monospace,monospace;min-height:19rem}button{font:inherit;font-weight:700;border-radius:.45rem;padding:.5rem .8rem;border:1px solid #75a3ba;background:#213d50;color:var(--ink);cursor:pointer}button.primary{color:#082a21;background:var(--mint);border-color:var(--mint)}button:disabled{opacity:.5;cursor:not-allowed}:focus-visible{outline:3px solid var(--warn);outline-offset:3px}
+.row{display:flex;gap:.55rem;flex-wrap:wrap;margin:.8rem 0}.warning{color:var(--warn)}#status{min-height:1.6rem;margin-top:.65rem}.skip{position:absolute;top:-5rem;left:.5rem}.skip:focus{top:.5rem;background:var(--ink);color:#000;padding:.5rem}
+@media(max-width:48rem){.layout{grid-template-columns:1fr}}@media(prefers-contrast:more){:root{--line:#b3c2dc}}
+</style>
+</head>
+<body>
+<a class="skip" href="#builder">Skip to builder</a>
+<main>
+<header><p class="eyebrow">Defensive security · Offline workspace</p><h1>Incident First Hour</h1><p class="sub">Separate what you know from what you suspect, then hand off the next action. No account, external requests, or saved browser draft.</p></header>
+<div class="layout" id="builder">
+<section class="panel" aria-labelledby="inputTitle"><h2 id="inputTitle">1. Record the facts</h2>
+<p class="sub">Use aliases for people, systems, and case references. Do not paste credentials, raw logs, or personal information. This is for notes, not investigation or remediation.</p>
+<form id="incident" autocomplete="off"><div class="row"><button type="button" id="example">Load fictional example</button><button type="button" id="clear">Clear draft</button></div><div id="fields"></div><fieldset><legend>Triage checklist</legend><div id="checks"></div></fieldset></form></section>
+<section class="panel" aria-labelledby="exportTitle"><h2 id="exportTitle">2. Review the handoff</h2><p class="warning">Automatic redaction is best effort. Names, internal identifiers, IPv6 addresses, and some secrets may remain. Review every line before sharing.</p>
+<label for="preview">Markdown preview</label><textarea id="preview" readonly rows="17" spellcheck="false"></textarea>
+<label class="check"><input type="checkbox" id="reviewed"> I reviewed this draft and will share it only through an approved channel.</label>
+<div class="row"><button type="button" id="copy" class="primary" disabled>Copy Markdown</button><button type="button" id="download" disabled>Download .md</button></div>
+<p id="status" role="status"></p></section></div></main>
+<script id="handoff-core">
+const Handoff = (() => {
+  const fields = [
+    ['summary', 'What happened?'], ['seen', 'First observed (include time zone)'],
+    ['impact', 'What is affected?'], ['timeline', 'Confirmed timeline'],
+    ['unknowns', 'Unknowns and open questions'], ['actions', 'Actions already taken'],
+    ['owner', 'Next owner and action']
+  ];
+  const checks = [
+    ['confirmed', 'Separate observations from assumptions'],
+    ['scope', 'Record known impact without guessing'],
+    ['lead', 'Identify the reporting channel or incident lead'],
+    ['evidence', 'Note where authorized responders can find evidence'],
+    ['review', 'Review the handoff for sensitive data']
+  ];
+  const maxInput = 2400;
+  const patterns = [
+    [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/gi, '[private key removed]'],
+    [/\b(?:https?|hxxps?):\/\/[^\s<>"']+/gi, '[URL removed]'],
+    [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email removed]'],
+    [/(?<![\w.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![\w.])/g, '[IPv4 address removed]'],
+    [/\b(?:bearer\s+)[A-Z0-9._~+\/=-]{6,}\b/gi, '[bearer value removed]'],
+    [/\b(?:gh[pousr]_[A-Z0-9]{16,}|github_pat_[A-Z0-9_]{16,}|sk-[A-Z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/gi, '[credential-like value removed]'],
+    [/(\b(?:api[\s_-]?key|access[\s_-]?token|password|client[\s_-]?secret)\b\s*[:=]\s*)(?:"[^\n"]*"|'[^\n']*'|[^\s,;]+)/gi, '$1[value removed]']
+  ];
+  const redact = (value) => {
+    const text = typeof value === 'string' ? value.slice(0, maxInput) : '';
+    return patterns.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text
+      .replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim());
+  };
+  const fence = (value) => {
+    if (!value) return '_Not recorded._';
+    const length = Math.max(3, ...Array.from(value.matchAll(/`+/g), (m) => m[0].length + 1));
+    const mark = '`'.repeat(length);
+    return [mark, value, mark].join('\n');
+  };
+  const build = (data = {}, done = []) => {
+    const selected = new Set(done);
+    return [
+      '# Incident first-hour handoff',
+      '',
+      '> Working notes. Review before sharing through an approved channel.',
+      '',
+      ...fields.flatMap(([key, label]) => ['## ' + label, '', fence(redact(data[key])), '']),
+      '## Triage checklist',
+      '',
+      ...checks.map(([key, label]) => '- [' + (selected.has(key) ? 'x' : ' ') + '] ' + label),
+      ''
+    ].join('\n');
+  };
+  return Object.freeze({ fields, checks, maxInput, redact, fence, build });
+})();
+</script>
+<script>
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const form = byId('incident'), preview = byId('preview'), reviewed = byId('reviewed');
+  const buttons = [byId('copy'), byId('download')];
+  for (const [key, label] of Handoff.fields) {
+    const l = document.createElement('label');
+    l.textContent = label; l.htmlFor = key;
+    const input = document.createElement(key === 'seen' ? 'input' : 'textarea');
+    input.id = key; input.name = key; input.maxLength = Handoff.maxInput;
+    input.spellcheck = false; if (key === 'seen') input.type = 'text';
+    byId('fields').append(l, input);
+  }
+  for (const [key, label] of Handoff.checks) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    const i = document.createElement('input');
+    i.type = 'checkbox'; i.name = 'check'; i.value = key;
+    l.append(i, document.createTextNode(label)); byId('checks').append(l);
+  }
+  const syncButtons = () => buttons.forEach((b) => { b.disabled = !reviewed.checked; });
+  const refresh = () => {
+    const data = new FormData(form);
+    preview.value = Handoff.build(Object.fromEntries(data), data.getAll('check'));
+    reviewed.checked = false; syncButtons(); byId('status').textContent = '';
+  };
+  form.addEventListener('submit', (e) => e.preventDefault());
+  form.addEventListener('input', refresh);
+  reviewed.addEventListener('change', syncButtons);
+  byId('clear').addEventListener('click', () => { form.reset(); refresh(); });
+  byId('example').addEventListener('click', () => {
+    if ([...new FormData(form).values()].some((v) => String(v).trim()) && !confirm('Replace the current draft with a fictional example?')) return;
+    form.reset();
+    const values = {
+      summary: 'A teammate reported a suspicious sign-in alert in a fictional service.',
+      seen: '2030-09-14 09:15 UTC', impact: 'One test account. No confirmed service disruption.',
+      timeline: '09:15 UTC: Alert reported.\n09:19 UTC: Incident lead notified.',
+      unknowns: 'Whether the alert was expected activity. No cause confirmed.',
+      actions: 'Opened an internal training case. No system changes were made.',
+      owner: 'Class incident lead: verify expected activity and update the case.'
+    };
+    for (const [key, value] of Object.entries(values)) byId(key).value = value;
+    refresh();
+  });
+  byId('copy').addEventListener('click', async () => {
+    if (!reviewed.checked) return;
+    try {
+      await navigator.clipboard.writeText(preview.value);
+      byId('status').textContent = 'Markdown copied to your clipboard.';
+    } catch {
+      preview.focus(); preview.select();
+      byId('status').textContent = 'Clipboard unavailable. The preview is selected so you can copy it manually.';
+    }
+  });
+  byId('download').addEventListener('click', () => {
+    if (!reviewed.checked) return;
+    const url = URL.createObjectURL(new Blob([preview.value], {type:'text/markdown;charset=utf-8'}));
+    const a = document.createElement('a');
+    a.download = 'incident-handoff.md'; a.href = url;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    byId('status').textContent = 'Markdown download started. The exported file remains on this device until you delete it.';
+  });
+  window.addEventListener('pagehide', () => { form.reset(); refresh(); });
+  refresh();
+})();
+</script>
+</body>
+</html>
